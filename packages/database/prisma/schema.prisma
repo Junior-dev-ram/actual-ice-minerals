@@ -1,0 +1,615 @@
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+  extensions = [postgis(), pgcrypto(), uuidOssp(map: "uuid-ossp")]
+}
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions", "fullTextSearch", "metrics"]
+}
+
+// -----------------------------------------------------------------------------
+// ENUMS
+// -----------------------------------------------------------------------------
+
+enum UserRole {
+  SUPER_ADMIN
+  BRANCH_MANAGER
+  DISPATCHER
+  DRIVER
+  SUPPORT_AGENT
+  CUSTOMER
+}
+
+enum UserStatus {
+  PENDING_VERIFICATION
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum WaterType {
+  NATURAL_MINERAL
+  PURIFIED_TABLE
+  DISTILLED
+  ALKALINE_IONIZED
+  SPARKLING
+}
+
+enum BottleSize {
+  DISPENSER_5_GALLON
+  BOTTLE_20_LITER
+  BOTTLE_10_LITER
+  PACK_1_5_LITER_X12
+  PACK_750_ML_X24
+  PACK_500_ML_X24
+  SACHET_BAG_60PCS
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  ASSIGNED_TO_DRIVER
+  PICKED_UP
+  OUT_FOR_DELIVERY
+  ARRIVED_AT_LOCATION
+  DELIVERED
+  CANCELLED
+  REFUNDED
+  FAILED_DELIVERY
+}
+
+enum PaymentMethod {
+  CASH_ON_DELIVERY
+  MOBILE_MONEY
+  CREDIT_DEBIT_CARD
+  BANK_TRANSFER
+  LOYALTY_POINTS
+  CORPORATE_CREDIT
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  PAID
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum BottleReturnStatus {
+  NOT_APPLICABLE
+  PENDING_COLLECTION
+  COLLECTED_FULL
+  COLLECTED_PARTIAL
+  DAMAGED_LOST
+}
+
+enum VehicleType {
+  MOTORCYCLE_BOX
+  TRICYCLE_CARGO
+  PICKUP_TRUCK
+  DELIVERY_VAN
+  HEAVY_TRUCK
+}
+
+// -----------------------------------------------------------------------------
+// MODELS
+// -----------------------------------------------------------------------------
+
+model Branch {
+  id              String         @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  code            String         @unique @db.VarChar(20)
+  name            String         @db.VarChar(100)
+  phone           String         @db.VarChar(20)
+  email           String?        @db.VarChar(100)
+  addressLine1    String         @map("address_line1") @db.VarChar(255)
+  city            String         @db.VarChar(100)
+  stateProvince   String?        @map("state_province") @db.VarChar(100)
+  country         String         @default("Ghana") @db.VarChar(100)
+  latitude        Decimal        @db.Decimal(10, 8)
+  longitude       Decimal        @db.Decimal(11, 8)
+  isActive        Boolean        @default(true) @map("is_active")
+  operatingHours  Json?          @default("{\"open\": \"07:00\", \"close\": \"19:00\", \"working_days\": [1,2,3,4,5,6]}") @map("operating_hours")
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  zones           DeliveryZone[]
+  staffUsers      User[]         @relation("BranchStaff")
+  drivers         Driver[]
+  inventory       BranchInventory[]
+  inventoryItems  Inventory[]
+  orders          Order[]
+  expenses        Expense[]
+  inventoryTx     InventoryTransaction[]
+
+  @@map("branches")
+}
+
+model DeliveryZone {
+  id                     String            @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  branchId               String            @map("branch_id") @db.Uuid
+  name                   String            @db.VarChar(100)
+  zoneCode               String            @map("zone_code") @db.VarChar(20)
+  baseDeliveryFee        Decimal           @default(0.00) @map("base_delivery_fee") @db.Decimal(10, 2)
+  surgeMultiplier        Decimal           @default(1.00) @map("surge_multiplier") @db.Decimal(3, 2)
+  estimatedDeliveryMins  Int               @default(45) @map("estimated_delivery_minutes")
+  isActive               Boolean           @default(true) @map("is_active")
+  createdAt              DateTime          @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt              DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  branch                 Branch            @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  addresses              CustomerAddress[]
+
+  @@unique([branchId, zoneCode])
+  @@map("delivery_zones")
+}
+
+model User {
+  id                 String             @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  phoneNumber        String             @unique @map("phone_number") @db.VarChar(20)
+  email              String?            @unique @db.VarChar(255)
+  passwordHash       String?            @map("password_hash") @db.VarChar(255)
+  fullName           String             @map("full_name") @db.VarChar(150)
+  role               UserRole           @default(CUSTOMER)
+  status             UserStatus         @default(ACTIVE)
+  branchId           String?            @map("branch_id") @db.Uuid
+  avatarUrl          String?            @map("avatar_url")
+  preferredLanguage  String             @default("en") @map("preferred_language") @db.VarChar(10)
+  referralCode       String?            @unique @map("referral_code") @db.VarChar(20)
+  referredBy         String?            @map("referred_by") @db.Uuid
+  loyaltyPoints      Int                @default(0) @map("loyalty_points")
+  isPhoneVerified    Boolean            @default(false) @map("is_phone_verified")
+  isEmailVerified    Boolean            @default(false) @map("is_email_verified")
+  lastLoginAt        DateTime?          @map("last_login_at") @db.Timestamptz()
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt          DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  branch             Branch?            @relation("BranchStaff", fields: [branchId], references: [id])
+  referrer           User?              @relation("UserReferrals", fields: [referredBy], references: [id])
+  referees           User[]             @relation("UserReferrals")
+  customerProfile    CustomerProfile?
+  driverProfile      Driver?
+  addresses          CustomerAddress[]
+  orders             Order[]            @relation("CustomerOrders")
+  reviews            OrderReview[]
+  loyaltyHistory     LoyaltyTransaction[]
+  payments           Payment[]
+  expenses           Expense[]
+  statusLogs         OrderStatusLog[]
+  inventoryTx        InventoryTransaction[]
+  aiConversations    AiConversation[]
+  savedBiQueries     AiBiSavedQuery[]
+  auditLogs          AuditLog[]
+
+  @@index([phoneNumber])
+  @@index([email])
+  @@index([role, status])
+  @@map("users")
+}
+
+model CustomerProfile {
+  userId               String    @id @map("user_id") @db.Uuid
+  customerType         String    @default("INDIVIDUAL") @map("customer_type") @db.VarChar(20)
+  companyName          String?   @map("company_name") @db.VarChar(150)
+  taxIdNumber          String?   @map("tax_identification_number") @db.VarChar(50)
+  creditLimit          Decimal   @default(0.00) @map("credit_limit") @db.Decimal(12, 2)
+  outstandingBalance   Decimal   @default(0.00) @map("outstanding_balance") @db.Decimal(12, 2)
+  emptyBottlesHeld     Int       @default(0) @map("empty_bottles_held")
+  bottleDepositBalance Decimal   @default(0.00) @map("bottle_deposit_balance") @db.Decimal(10, 2)
+  notes                String?   @db.Text
+  clvScore             Decimal   @default(0.00) @map("clv_score") @db.Decimal(10, 2)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("customer_profiles")
+}
+
+model CustomerAddress {
+  id                 String        @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  userId             String        @map("user_id") @db.Uuid
+  label              String        @default("Home") @db.VarChar(50)
+  recipientName      String?       @map("recipient_name") @db.VarChar(150)
+  recipientPhone     String?       @map("recipient_phone") @db.VarChar(20)
+  addressLine1       String        @map("address_line1") @db.VarChar(255)
+  addressLine2       String?       @map("address_line2") @db.VarChar(255)
+  landmarkDirections String?       @map("landmark_directions") @db.Text
+  city               String        @db.VarChar(100)
+  zoneId             String?       @map("zone_id") @db.Uuid
+  latitude           Decimal       @db.Decimal(10, 8)
+  longitude          Decimal       @db.Decimal(11, 8)
+  isDefault          Boolean       @default(false) @map("is_default")
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt          DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user               User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  zone               DeliveryZone? @relation(fields: [zoneId], references: [id])
+  orders             Order[]
+
+  @@index([userId])
+  @@map("customer_addresses")
+}
+
+model Driver {
+  userId               String         @id @map("user_id") @db.Uuid
+  branchId             String         @map("branch_id") @db.Uuid
+  licenseNumber        String         @unique @map("license_number") @db.VarChar(50)
+  licenseExpiryDate    DateTime       @map("license_expiry_date") @db.Date
+  vehicleType          VehicleType    @map("vehicle_type")
+  vehiclePlateNumber   String         @map("vehicle_plate_number") @db.VarChar(30)
+  maxBottleCapacity    Int            @default(50) @map("max_bottle_capacity")
+  isAvailable          Boolean        @default(false) @map("is_available")
+  currentLatitude      Decimal?       @map("current_latitude") @db.Decimal(10, 8)
+  currentLongitude     Decimal?       @map("current_longitude") @db.Decimal(11, 8)
+  ratingAverage        Decimal        @default(5.00) @map("rating_average") @db.Decimal(3, 2)
+  totalRatingsCount    Int            @default(0) @map("total_ratings_count")
+  totalCompletedOrders Int            @default(0) @map("total_completed_orders")
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt            DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user                 User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch               Branch         @relation(fields: [branchId], references: [id])
+  orders               Order[]
+  locationHistory      DriverLocationHistory[]
+  reviews              OrderReview[]
+
+  @@map("drivers")
+}
+
+model DriverLocationHistory {
+  id           BigInt    @id @default(autoincrement())
+  driverId     String    @map("driver_id") @db.Uuid
+  orderId      String?   @map("order_id") @db.Uuid
+  latitude     Decimal   @db.Decimal(10, 8)
+  longitude    Decimal   @db.Decimal(11, 8)
+  speedKmh     Decimal?  @map("speed_kmh") @db.Decimal(5, 2)
+  bearing      Decimal?  @db.Decimal(5, 2)
+  batteryLevel Int?      @map("battery_level")
+  recordedAt   DateTime  @default(now()) @map("recorded_at") @db.Timestamptz()
+
+  driver       Driver    @relation(fields: [driverId], references: [userId], onDelete: Cascade)
+
+  @@index([driverId, recordedAt(sort: Desc)])
+  @@map("driver_locations_history")
+}
+
+model Product {
+  id                  String             @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  sku                 String             @unique @db.VarChar(50)
+  name                String             @db.VarChar(150)
+  waterType           WaterType          @map("water_type")
+  bottleSize          BottleSize         @map("bottle_size")
+  description         String?            @db.Text
+  unitPrice           Decimal            @map("unit_price") @db.Decimal(10, 2)
+  costPrice           Decimal            @map("cost_price") @db.Decimal(10, 2)
+  bottleDepositFee    Decimal            @default(0.00) @map("bottle_deposit_fee") @db.Decimal(10, 2)
+  isBottleReturnable  Boolean            @default(true) @map("is_bottle_returnable")
+  loyaltyPointsEarned Int                @default(1) @map("loyalty_points_earned")
+  imageUrl            String?            @map("image_url")
+  isActive            Boolean            @default(true) @map("is_active")
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt           DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  inventory           BranchInventory[]
+  inventoryItems      Inventory[]
+  orderItems          OrderItem[]
+  inventoryTx         InventoryTransaction[]
+
+  @@map("products")
+}
+
+model BranchInventory {
+  id                   String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  branchId             String    @map("branch_id") @db.Uuid
+  productId            String    @map("product_id") @db.Uuid
+  stockFullBottles     Int       @default(0) @map("stock_full_bottles")
+  stockEmptyBottles    Int       @default(0) @map("stock_empty_bottles")
+  stockDamagedBottles  Int       @default(0) @map("stock_damaged_bottles")
+  reorderThreshold     Int       @default(20) @map("reorder_threshold")
+  optimalStockLevel    Int       @default(100) @map("optimal_stock_level")
+  lastRestockedAt      DateTime? @map("last_restocked_at") @db.Timestamptz()
+  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  branch               Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product              Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([branchId, productId])
+  @@map("branch_inventory")
+}
+
+model InventoryTransaction {
+  id                 String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  branchId           String    @map("branch_id") @db.Uuid
+  productId          String    @map("product_id") @db.Uuid
+  performedBy        String    @map("performed_by") @db.Uuid
+  transactionType    String    @map("transaction_type") @db.VarChar(50)
+  quantityChangeFull Int       @default(0) @map("quantity_change_full")
+  quantityChangeEmpty Int      @default(0) @map("quantity_change_empty")
+  referenceId        String?   @map("reference_id") @db.Uuid
+  notes              String?   @db.Text
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  branch             Branch    @relation(fields: [branchId], references: [id])
+  product            Product   @relation(fields: [productId], references: [id])
+  user               User      @relation(fields: [performedBy], references: [id])
+
+  @@index([branchId, productId, createdAt(sort: Desc)])
+  @@map("inventory_transactions")
+}
+
+model Order {
+  id                            String              @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  orderNumber                   String              @unique @map("order_number") @db.VarChar(30)
+  customerId                    String              @map("customer_id") @db.Uuid
+  branchId                      String              @map("branch_id") @db.Uuid
+  addressId                     String              @map("address_id") @db.Uuid
+  driverId                      String?             @map("driver_id") @db.Uuid
+  
+  status                        OrderStatus         @default(PENDING_PAYMENT)
+  paymentStatus                 PaymentStatus       @default(PENDING) @map("payment_status")
+  paymentMethod                 PaymentMethod       @default(CASH_ON_DELIVERY) @map("payment_method")
+  
+  subtotal                      Decimal             @default(0.00) @db.Decimal(10, 2)
+  deliveryFee                   Decimal             @default(0.00) @map("delivery_fee") @db.Decimal(10, 2)
+  discountAmount                Decimal             @default(0.00) @map("discount_amount") @db.Decimal(10, 2)
+  depositAmount                 Decimal             @default(0.00) @map("deposit_amount") @db.Decimal(10, 2)
+  taxAmount                     Decimal             @default(0.00) @map("tax_amount") @db.Decimal(10, 2)
+  totalAmount                   Decimal             @default(0.00) @map("total_amount") @db.Decimal(10, 2)
+  
+  emptyBottlesExpected          Int                 @default(0) @map("empty_bottles_expected")
+  emptyBottlesReturned          Int                 @default(0) @map("empty_bottles_returned")
+  bottleReturnStatus            BottleReturnStatus  @default(PENDING_COLLECTION) @map("bottle_return_status")
+  
+  scheduledDeliveryDate         DateTime            @map("scheduled_delivery_date") @db.Date
+  scheduledTimeSlot             String?             @map("scheduled_time_slot") @db.VarChar(50)
+  actualDeliveryTime            DateTime?           @map("actual_delivery_time") @db.Timestamptz()
+  
+  customerNotes                 String?             @map("customer_notes") @db.Text
+  driverDeliveryNotes           String?             @map("driver_delivery_notes") @db.Text
+  proofOfDeliverySignatureUrl   String?             @map("proof_of_delivery_signature_url")
+  proofOfDeliveryPhotoUrl       String?             @map("proof_of_delivery_photo_url")
+  
+  isOfflineCreated              Boolean             @default(false) @map("is_offline_created")
+  offlineSyncId                 String?             @unique @map("offline_sync_id") @db.VarChar(64)
+  sourceChannel                 String              @default("MOBILE_APP") @map("source_channel") @db.VarChar(30)
+  
+  createdAt                     DateTime            @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt                     DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  customer                      User                @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: Restrict)
+  branch                        Branch              @relation(fields: [branchId], references: [id])
+  address                       CustomerAddress     @relation(fields: [addressId], references: [id])
+  driver                        Driver?             @relation(fields: [driverId], references: [userId])
+  
+  items                         OrderItem[]
+  payments                      Payment[]
+  invoice                       Invoice?
+  review                        OrderReview?
+  statusLogs                    OrderStatusLog[]
+  loyaltyTransactions           LoyaltyTransaction[]
+
+  @@index([customerId])
+  @@index([driverId])
+  @@index([status])
+  @@index([paymentStatus])
+  @@index([scheduledDeliveryDate])
+  @@index([branchId, status, scheduledDeliveryDate])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  orderId           String    @map("order_id") @db.Uuid
+  productId         String    @map("product_id") @db.Uuid
+  unitPrice         Decimal   @map("unit_price") @db.Decimal(10, 2)
+  unitCost          Decimal   @map("unit_cost") @db.Decimal(10, 2)
+  quantity          Int
+  lineTotal         Decimal   @map("line_total") @db.Decimal(10, 2)
+  isExchangeBottle  Boolean   @default(true) @map("is_exchange_bottle")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  order             Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product           Product   @relation(fields: [productId], references: [id])
+
+  @@map("order_items")
+}
+
+model OrderStatusLog {
+  id             String       @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  orderId        String       @map("order_id") @db.Uuid
+  previousStatus OrderStatus? @map("previous_status")
+  newStatus      OrderStatus  @map("new_status")
+  changedBy      String?      @map("changed_by") @db.Uuid
+  reason         String?      @db.Text
+  latitude       Decimal?     @db.Decimal(10, 8)
+  longitude      Decimal?     @db.Decimal(11, 8)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+
+  order          Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user           User?        @relation(fields: [changedBy], references: [id])
+
+  @@map("order_status_logs")
+}
+
+model Payment {
+  id                String        @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  orderId           String        @map("order_id") @db.Uuid
+  customerId        String        @map("customer_id") @db.Uuid
+  gateway           String        @db.VarChar(50)
+  gatewayReference  String?       @unique @map("gateway_reference") @db.VarChar(100)
+  amount            Decimal       @db.Decimal(10, 2)
+  currency          String        @default("GHS") @db.VarChar(10)
+  status            PaymentStatus @default(PENDING)
+  idempotencyKey    String?       @unique @map("idempotency_key") @db.VarChar(100)
+  gatewayMetadata   Json?         @map("gateway_metadata")
+  paidAt            DateTime?     @map("paid_at") @db.Timestamptz()
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  order             Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  customer          User          @relation(fields: [customerId], references: [id])
+
+  @@index([orderId, status])
+  @@map("payments")
+}
+
+model Invoice {
+  id             String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  invoiceNumber  String    @unique @map("invoice_number") @db.VarChar(50)
+  orderId        String    @unique @map("order_id") @db.Uuid
+  customerId     String    @map("customer_id") @db.Uuid
+  pdfUrl         String?   @map("pdf_url")
+  issueDate      DateTime  @default(now()) @map("issue_date") @db.Date
+  dueDate        DateTime  @default(now()) @map("due_date") @db.Date
+  totalAmount    Decimal   @map("total_amount") @db.Decimal(10, 2)
+  isEmailed      Boolean   @default(false) @map("is_emailed")
+  isWhatsappSent Boolean   @default(false) @map("is_whatsapp_sent")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  order          Order     @relation(fields: [orderId], references: [id], onDelete: Restrict)
+
+  @@map("invoices")
+}
+
+model Expense {
+  id          String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  branchId    String    @map("branch_id") @db.Uuid
+  recordedBy  String    @map("recorded_by") @db.Uuid
+  category    String    @db.VarChar(50)
+  title       String    @db.VarChar(150)
+  amount      Decimal   @db.Decimal(12, 2)
+  expenseDate DateTime  @default(now()) @map("expense_date") @db.Date
+  receiptUrl  String?   @map("receipt_url")
+  notes       String?   @db.Text
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  branch      Branch    @relation(fields: [branchId], references: [id])
+  user        User      @relation(fields: [recordedBy], references: [id])
+
+  @@index([branchId, expenseDate])
+  @@map("expenses")
+}
+
+model OrderReview {
+  id                     String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  orderId                String    @unique @map("order_id") @db.Uuid
+  customerId             String    @map("customer_id") @db.Uuid
+  driverId               String?   @map("driver_id") @db.Uuid
+  rating                 Int
+  waterQualityRating     Int?      @map("water_quality_rating")
+  deliverySpeedRating    Int?      @map("delivery_speed_rating")
+  driverPolitenessRating Int?      @map("driver_politeness_rating")
+  comment                String?   @db.Text
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  order                  Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  customer               User      @relation(fields: [customerId], references: [id])
+  driver                 Driver?   @relation(fields: [driverId], references: [userId])
+
+  @@map("order_reviews")
+}
+
+model LoyaltyTransaction {
+  id             String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  orderId        String?   @map("order_id") @db.Uuid
+  pointsChange   Int       @map("points_change")
+  reason         String    @db.VarChar(100)
+  runningBalance Int       @map("running_balance")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order          Order?    @relation(fields: [orderId], references: [id])
+
+  @@map("loyalty_transactions")
+}
+
+model AiConversation {
+  id             String        @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  userId         String?       @map("user_id") @db.Uuid
+  agentType      String        @map("agent_type") @db.VarChar(30)
+  sessionChannel String        @default("APP_CHAT") @map("session_channel") @db.VarChar(30)
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user           User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages       AiMessage[]
+
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id              String         @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  conversationId  String         @map("conversation_id") @db.Uuid
+  senderType      String         @map("sender_type") @db.VarChar(20)
+  content         String         @db.Text
+  toolCalls       Json?          @map("tool_calls")
+  toolResults     Json?          @map("tool_results")
+  tokensUsed      Int?           @map("tokens_used")
+  audioTranscript String?        @map("audio_transcript") @db.Text
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz()
+
+  conversation    AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt(sort: Asc)])
+  @@map("ai_messages")
+}
+
+model AiBiSavedQuery {
+  id           String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  adminId      String    @map("admin_id") @db.Uuid
+  naturalQuery String    @map("natural_query") @db.Text
+  generatedSql String    @map("generated_sql") @db.Text
+  chartConfig  Json?     @map("chart_config")
+  isPinned     Boolean   @default(false) @map("is_pinned")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  admin        User      @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@map("ai_bi_saved_queries")
+}
+
+model AuditLog {
+  id         BigInt    @id @default(autoincrement())
+  userId     String?   @map("user_id") @db.Uuid
+  action     String    @db.VarChar(100)
+  entityType String    @map("entity_type") @db.VarChar(50)
+  entityId   String    @map("entity_id") @db.VarChar(100)
+  oldValues  Json?     @map("old_values")
+  newValues  Json?     @map("new_values")
+  ipAddress  String?   @map("ip_address") @db.VarChar(50)
+  userAgent  String?   @map("user_agent") @db.Text
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  user       User?     @relation(fields: [userId], references: [id])
+
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
+
+model Inventory {
+  id            String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  branchId      String   @map("branch_id") @db.Uuid
+  productId     String   @map("product_id") @db.Uuid
+  quantity      Int      @default(0) @map("quantity")
+  unit          String   @map("unit") @db.VarChar(20)
+  costPerUnit   Decimal  @map("cost_per_unit") @db.Decimal(12, 2)
+  totalCost     Decimal  @default(0) @map("total_cost") @db.Decimal(12, 2)
+  location      String?  @map("location") @db.VarChar(100)
+  notes         String?  @map("notes") @db.Text
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  branch   Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([branchId, productId])
+  @@index([branchId])
+  @@index([productId])
+  @@map("inventories")
+}

@@ -1,0 +1,35 @@
+{
+  "name": "web-customer",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "seed:admin": "node scripts/seed-admin.js",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "@googlemaps/react-wrapper": "^1.1.41",
+    "bcryptjs": "^3.0.3",
+    "framer-motion": "^13.1.1",
+    "jsonwebtoken": "^9.0.3",
+    "localforage": "^1.10.0",
+    "lottie-react": "^3.1.1",
+    "next": "16.3.3",
+    "nodemailer": "^9.0.6",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^20",
+    "@types/nodemailer": "^8.0.1",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.3.3",
+    "typescript": "^5"
+  }
+}
